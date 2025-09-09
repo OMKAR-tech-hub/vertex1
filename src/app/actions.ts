@@ -1,6 +1,7 @@
 'use server';
 
 import { analyzeNews, type AnalyzeNewsOutput } from '@/ai/flows/analyze-news-with-llm';
+import { transcribeAndAnalyze, TranscribeAndAnalyzeInput } from '@/ai/flows/transcribe-and-analyze';
 import { z } from 'zod';
 
 type FormState = {
@@ -33,24 +34,35 @@ async function scrapeUrl(url: string): Promise<string> {
 
 export async function getAnalysis(formData: FormData): Promise<FormState> {
   const schema = z.object({
-    inputType: z.enum(['text', 'url']),
+    inputType: z.enum(['text', 'url', 'voice']),
     text: z.string(),
     url: z.string(),
+    audio: z.string(),
   });
 
   const rawData = {
     inputType: formData.get('inputType'),
     text: formData.get('text'),
     url: formData.get('url'),
+    audio: formData.get('audio'),
   };
 
-  if (rawData.inputType !== 'text' && rawData.inputType !== 'url') {
+  if (rawData.inputType !== 'text' && rawData.inputType !== 'url' && rawData.inputType !== 'voice') {
     return { data: null, error: 'Invalid input type specified.' };
   }
 
-  let contentToAnalyze: string;
 
   try {
+    if (rawData.inputType === 'voice') {
+      const audioResult = z.string().min(1, 'No audio recorded.').safeParse(rawData.audio);
+      if (!audioResult.success) {
+        return { data: null, error: audioResult.error.issues[0].message };
+      }
+      const result = await transcribeAndAnalyze({ audio: audioResult.data as TranscribeAndAnalyzeInput['audio'] });
+      return { data: result, error: null };
+    }
+
+    let contentToAnalyze: string;
     if (rawData.inputType === 'url') {
       const urlResult = z.string().url('Please enter a valid URL.').safeParse(rawData.url);
       if (!urlResult.success) {
@@ -64,18 +76,12 @@ export async function getAnalysis(formData: FormData): Promise<FormState> {
     if (!contentToAnalyze || contentToAnalyze.trim().length < 50) {
       return { data: null, error: 'Content is too short. Please provide a substantial news article for accurate analysis.' };
     }
-  } catch (e) {
-     const errorMessage = e instanceof Error ? e.message : 'An unknown error occurred while preparing content.';
-     return { data: null, error: errorMessage };
-  }
 
-
-  try {
     const result = await analyzeNews({ newsContent: contentToAnalyze });
     return { data: result, error: null };
   } catch (e) {
-    console.error(e);
-    const errorMessage = e instanceof Error ? e.message : 'An unknown error occurred during analysis.';
-    return { data: null, error: `AI analysis failed: ${errorMessage}` };
+     const errorMessage = e instanceof Error ? e.message : 'An unknown error occurred.';
+     console.error(e);
+     return { data: null, error: `Analysis failed: ${errorMessage}` };
   }
 }
